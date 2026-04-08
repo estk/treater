@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
@@ -99,6 +98,79 @@ impl Value {
     }
 }
 
+/// A small sorted map optimized for 0-5 entries, backed by a flat Vec.
+///
+/// For the typical field counts in log entries (0-3 keys), linear scan on a
+/// contiguous Vec is faster than BTreeMap's tree traversal due to cache locality
+/// and lower per-lookup overhead.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FieldMap {
+    entries: Vec<(String, Value)>,
+}
+
+impl FieldMap {
+    pub fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    pub fn insert(&mut self, key: String, value: Value) -> Option<Value> {
+        if let Some((_, existing)) = self.entries.iter_mut().find(|(k, _)| *k == key) {
+            Some(std::mem::replace(existing, value))
+        } else {
+            self.entries.push((key, value));
+            None
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.entries.iter().map(|(k, v)| (k, v))
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.entries.iter().map(|(k, _)| k)
+    }
+}
+
+impl FromIterator<(String, Value)> for FieldMap {
+    fn from_iter<I: IntoIterator<Item = (String, Value)>>(iter: I) -> Self {
+        Self {
+            entries: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl IntoIterator for FieldMap {
+    type Item = (String, Value);
+    type IntoIter = std::vec::IntoIter<(String, Value)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a FieldMap {
+    type Item = &'a (String, Value);
+    type IntoIter = std::slice::Iter<'a, (String, Value)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SourceLocation {
     pub file: String,
@@ -108,7 +180,7 @@ pub struct SourceLocation {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpanContext {
     pub name: String,
-    pub fields: BTreeMap<String, Value>,
+    pub fields: FieldMap,
 }
 
 /// A single parsed log entry, normalized from any tracing_subscriber format.
@@ -118,7 +190,7 @@ pub struct LogEntry {
     pub level: Level,
     pub target: String,
     pub message: String,
-    pub fields: BTreeMap<String, Value>,
+    pub fields: FieldMap,
     /// Span context chain, ordered from root (outermost) to leaf (innermost).
     pub spans: Vec<SpanContext>,
     pub source_location: Option<SourceLocation>,

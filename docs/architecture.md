@@ -51,11 +51,13 @@ src/
     search.rs          -- SearchFilter (text/regex)
     field.rs           -- FieldFilter (comparison DSL: ==, !=, >, <, >=, <=, contains)
     span_filter.rs     -- SpanFilter (by name/field)
-    where_expr.rs      -- WhereExpr (boolean AND/OR/NOT with Pratt parser)
+    where_expr.rs      -- WhereExpr (boolean AND/OR/NOT with winnow-based Pratt parser)
 
   query/
     mod.rs             -- QueryPipeline, PipelineStage trait, QueryResult, AggregateTable
-    parse.rs           -- Pipe-delimited query string splitter
+    ast.rs             -- Query, FilterSection, FilterTerm, LevelSet, Stage AST types + compile bridge
+    dsl.rs             -- winnow-based unified DSL parser (Splunk-inspired syntax)
+    parse.rs           -- Pipe-delimited query string splitter (legacy, used by some stages)
     aggregate.rs       -- StatsStage (count, avg, sum, min, max, dc)
     sort.rs            -- SortStage (multi-key, ascending/descending)
     top.rs             -- TopStage / RareStage (most/least common values)
@@ -65,7 +67,7 @@ src/
 
   state/
     mod.rs
-    tab.rs             -- TabState: store, view, filters, filtered_ids, query_result
+    tab.rs             -- TabState: store, view, query (unified DSL), filtered_ids, query_result
     view.rs            -- ViewState: scroll, selection, mode (Log/Span/Table), tail, detail
     input.rs           -- InputMode enum (Normal, Search, Command, FileBrowser, Help)
     span_view_state.rs -- SpanViewState: selection, expanded nodes, flattening
@@ -104,12 +106,23 @@ Field values with type inference: `String`, `Integer(i64)`, `Float(f64)`, `Bool`
 Each tab holds:
 - `store: VecStore` -- all entries
 - `view: ViewState` -- scroll position, mode (LogCentric / SpanCentric / Table)
-- `level_filter`, `search_text`, `field_filters`, `where_exprs` -- active filters
+- `query: Query` -- unified DSL query (single source of truth for all filters + pipeline stages)
 - `filtered_ids: Vec<usize>` -- cached filter results (entry indices)
 - `level_counts: [usize; 5]` -- per-level counts of filtered entries
 - `query_result: Option<QueryResult>` -- result of last pipeline execution (:stats, :top, etc.)
 - `source_id` -- links to async source task
 - `span_tree` -- built on demand for span-centric mode
+
+### Query (`query/ast.rs`)
+The unified representation of all user intent -- filtering and pipeline stages:
+- `filter: FilterSection` -- ordered list of `FilterTerm`s (implicitly ANDed)
+- `stages: Vec<Stage>` -- pipeline stages (stats, sort, dedup, etc.)
+- `FilterTerm` variants: `Level`, `TextSearch`, `RegexSearch`, `TargetGlob`, `TargetExclude`, `Expr(WhereExpr)`
+- `Stage` variants: `Where`, `Stats`, `Sort`, `Dedup`, `Top`, `Rare`, `Timechart`, `Rex` (store raw arg strings)
+- `FilterSection::compile()` bridges to existing `FilterPredicate` trait objects
+- `Query::compile_stages()` bridges to existing `PipelineStage` trait objects
+- `Display` impl serializes to Splunk-inspired DSL; `Query::parse()` (in `dsl.rs`) parses back
+- TUI actions (level toggle, search) mutate the Query directly
 
 ### QueryPipeline (`query/mod.rs`)
 Composable sequence of `PipelineStage` transforms:
@@ -129,7 +142,7 @@ TEA (The Elm Architecture) pattern:
 - `handle_event(Event)` dispatches to mode-specific handlers
 - `view(Frame)` renders the full UI (log_view, table_view, or span_view)
 - `handle_source_event(SourceEvent)` routes async data to tabs
-- `execute_command(cmd)` parses filter, where, stats, sort, dedup, top, rare, timechart, rex, back
+- `execute_command(cmd)` parses query, filter, where, stats, sort, dedup, top, rare, timechart, rex, back
 - Filters `KeyEventKind::Press` only to avoid double-fire on many terminals
 
 ## Format Auto-Detection

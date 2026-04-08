@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::model::entry::LogEntry;
+use crate::model::entry::{FieldMap, LogEntry};
 use crate::parse::LineParser;
 use crate::parse::common::{parse_kv_fields, parse_level, parse_timestamp};
 
@@ -126,7 +126,7 @@ fn parse_compact_line(line: &str) -> Option<LogEntry> {
 
     let (message, fields_str) = split_message_and_fields(rest);
     let fields = if fields_str.is_empty() {
-        std::collections::BTreeMap::new()
+        FieldMap::new()
     } else {
         parse_kv_fields(fields_str)
     };

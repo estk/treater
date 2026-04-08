@@ -164,9 +164,9 @@ impl PipelineStage for TopStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::entry::FieldMap;
     use crate::model::entry::{Level, LogEntry};
     use rstest::rstest;
-    use std::collections::BTreeMap;
 
     fn make_entry(level: Level, target: &str, message: &str) -> LogEntry {
         LogEntry {
@@ -174,7 +174,7 @@ mod tests {
             level,
             target: target.to_string(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: String::new(),
@@ -182,7 +182,7 @@ mod tests {
     }
 
     fn make_entry_with_fields(level: Level, target: &str, fields: &[(&str, Value)]) -> LogEntry {
-        let f: BTreeMap<String, Value> = fields
+        let f: FieldMap = fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();

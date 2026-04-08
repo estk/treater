@@ -359,15 +359,15 @@ fn format_span(d: TimeDelta) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::entry::FieldMap;
     use crate::model::entry::{Level, LogEntry};
     use crate::model::store::{LogStore as _, VecStore};
     use crate::query::PipelineStage as _;
     use chrono::TimeZone as _;
     use rstest::rstest;
-    use std::collections::BTreeMap;
 
     fn make_entry_at(ts: DateTime<Utc>, level: Level, fields: &[(&str, Value)]) -> LogEntry {
-        let f: BTreeMap<String, Value> = fields
+        let f: FieldMap = fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();
@@ -389,7 +389,7 @@ mod tests {
             level,
             target: "test".to_string(),
             message: "test".to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: String::new(),

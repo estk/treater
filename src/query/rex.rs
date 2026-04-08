@@ -106,7 +106,7 @@ impl RexStage {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use rstest::rstest;
 
@@ -119,7 +119,7 @@ mod tests {
             level: Level::Info,
             target: "test".to_string(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: message.to_string(),
@@ -127,7 +127,7 @@ mod tests {
     }
 
     fn make_entry_with_fields(message: &str, fields: &[(&str, Value)]) -> LogEntry {
-        let f: BTreeMap<String, Value> = fields
+        let f: FieldMap = fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();

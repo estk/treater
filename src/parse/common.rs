@@ -1,9 +1,7 @@
-use std::collections::BTreeMap;
-
 use chrono::{DateTime, Utc};
 use regex::Regex;
 
-use crate::model::entry::{Level, SpanContext, Value};
+use crate::model::entry::{FieldMap, Level, SpanContext, Value};
 
 /// Parse a tracing log level string.
 pub fn parse_level(s: &str) -> Option<Level> {
@@ -24,8 +22,8 @@ pub fn parse_timestamp(s: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Parse key=value fields from a string like `field1=val1 field2="quoted val"`.
-pub fn parse_kv_fields(s: &str) -> BTreeMap<String, Value> {
-    let mut fields = BTreeMap::new();
+pub fn parse_kv_fields(s: &str) -> FieldMap {
+    let mut fields = FieldMap::new();
     let mut remaining = s.trim();
 
     while !remaining.is_empty() {
@@ -139,7 +137,7 @@ pub fn parse_span_chain_full(s: &str) -> (Vec<SpanContext>, &str) {
             // No fields, just `name:`
             spans.push(SpanContext {
                 name,
-                fields: BTreeMap::new(),
+                fields: FieldMap::new(),
             });
             remaining = &remaining[name_end + 1..];
         } else {

@@ -26,10 +26,13 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
             InputMode::Command { .. } => " COMMAND ",
             InputMode::FileBrowser(_) => " BROWSE ",
             InputMode::Help => " HELP ",
+            InputMode::QueryEdit { .. } => " QUERY ",
         }
     };
     let mode_bg = if in_table_mode {
         Color::Magenta
+    } else if matches!(app.input_mode, InputMode::QueryEdit { .. }) {
+        Color::Yellow
     } else {
         Color::Cyan
     };
@@ -52,8 +55,9 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
             (Level::Warn, "W"),
             (Level::Error, "E"),
         ];
+        let level_set = tab.level_set();
         for (level, label) in levels {
-            if tab.level_filter.is_enabled(level) {
+            if level_set.contains(level) {
                 spans.push(Span::styled(
                     label,
                     Style::default()
@@ -73,7 +77,7 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
         spans.push(Span::raw(" "));
 
         // Search text indicator
-        if let Some(ref search) = tab.search_text {
+        if let Some(search) = tab.search_text() {
             spans.push(Span::styled(
                 format!("/{search}/ "),
                 Style::default().fg(Color::Yellow),
@@ -159,15 +163,26 @@ pub fn render_status_bar(frame: &mut Frame, area: Rect, app: &App) {
             ));
             let _ = cursor;
         }
-        InputMode::Normal | InputMode::FileBrowser(_) | InputMode::Help => {}
+        InputMode::Normal
+        | InputMode::FileBrowser(_)
+        | InputMode::Help
+        | InputMode::QueryEdit { .. } => {}
     }
 
     // Build left and right lines for the status bar
     let left_line = Line::from(spans);
 
-    // Show status message (error feedback) or help hint
+    // Show status message, live query error, or help hint
     let right_hint = if let Some(ref msg) = app.status_message {
         Span::styled(format!("{msg} "), Style::default().fg(Color::Red))
+    } else if let InputMode::QueryEdit {
+        error: Some(err), ..
+    } = &app.input_mode
+    {
+        Span::styled(
+            format!("query error: {} ", err.message),
+            Style::default().fg(Color::Red),
+        )
     } else if matches!(app.input_mode, InputMode::Normal) {
         Span::styled(
             "Press ? for help ",

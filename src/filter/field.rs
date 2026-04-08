@@ -180,15 +180,15 @@ impl FilterPredicate for FieldFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::entry::FieldMap;
     use crate::model::entry::{Level, SpanContext};
     use rstest::rstest;
-    use std::collections::BTreeMap;
 
     fn make_entry_with_spans(
         fields: &[(&str, Value)],
         spans: &[(&str, &[(&str, Value)])],
     ) -> LogEntry {
-        let entry_fields: BTreeMap<String, Value> = fields
+        let entry_fields: FieldMap = fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();

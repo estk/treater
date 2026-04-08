@@ -1,8 +1,6 @@
-use std::collections::BTreeMap;
-
 use serde_json::Value as JsonValue;
 
-use crate::model::entry::{Level, LogEntry, SpanContext, Value};
+use crate::model::entry::{FieldMap, Level, LogEntry, SpanContext, Value};
 use crate::parse::LineParser;
 use crate::parse::common::{parse_level, parse_timestamp};
 
@@ -76,9 +74,9 @@ impl LineParser for JsonParser {
 
 /// Extract the message and remaining key-value fields from the JSON "fields" object.
 /// The "message" key is pulled out as the log message; everything else becomes fields.
-fn extract_fields(fields_val: Option<&JsonValue>) -> (String, BTreeMap<String, Value>) {
+fn extract_fields(fields_val: Option<&JsonValue>) -> (String, FieldMap) {
     let Some(obj) = fields_val.and_then(|v| v.as_object()) else {
-        return (String::new(), BTreeMap::new());
+        return (String::new(), FieldMap::new());
     };
 
     let message = obj
@@ -87,7 +85,7 @@ fn extract_fields(fields_val: Option<&JsonValue>) -> (String, BTreeMap<String, V
         .unwrap_or("")
         .to_string();
 
-    let mut fields = BTreeMap::new();
+    let mut fields = FieldMap::new();
     for (key, val) in obj {
         if key == "message" {
             continue;
@@ -109,7 +107,7 @@ fn extract_spans(spans_val: Option<&JsonValue>) -> Vec<SpanContext> {
         .filter_map(|span_val| {
             let obj = span_val.as_object()?;
             let name = obj.get("name")?.as_str()?.to_string();
-            let mut fields = BTreeMap::new();
+            let mut fields = FieldMap::new();
             for (key, val) in obj {
                 if key == "name" {
                     continue;

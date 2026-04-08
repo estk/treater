@@ -25,8 +25,10 @@ All fixtures contain equivalent logical content (same yak-shaving scenario).
 - **Filter tests** in each `filter/*.rs` file -- parameterized matching/non-matching
 - **Where expression tests** in `filter/where_expr.rs` -- parser correctness, boolean evaluation, pseudo-fields
 - **Store tests** in `model/store.rs` -- push, get, get_mut, range
-- **State tests** in `state/view.rs`, `state/tab.rs` -- scroll, filter, clamp
-- **App tests** in `app.rs` -- E2E key event handling, command execution, source event routing
+- **Query AST tests** in `query/ast.rs` -- Display round-tripping, compile bridge (AST to FilterPredicate)
+- **DSL parser tests** in `query/dsl.rs` -- full DSL parsing, filter terms, pipeline stages, round-trips, error cases
+- **State tests** in `state/view.rs`, `state/tab.rs` -- scroll, filter, query mutation, level/search accessors
+- **App tests** in `app.rs` -- E2E key event handling, command execution, `:query` DSL, source event routing
 - **SpanTree tests** in `model/span_tree.rs` -- tree building, field merging, entry counts
 - **SpanViewState tests** in `state/span_view_state.rs` -- expand/collapse, flattening
 - **Browser tests** in `source/browser.rs` -- real temp dirs via `tempfile`

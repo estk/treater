@@ -12,76 +12,70 @@ enum Mode {
 /// Glob-like filter on the log entry's target string.
 ///
 /// Supports `*` as a wildcard that matches any sequence of characters
-/// (including path separators like `::`).
+/// (including path separators like `::`). The pattern is pre-split at
+/// construction time to avoid per-match allocation.
 #[derive(Debug, Clone)]
 pub struct TargetFilter {
     pattern: String,
+    /// Pre-split pattern segments for glob matching.
+    parts: Vec<String>,
     mode: Mode,
 }
 
 impl TargetFilter {
     /// Create a filter that includes entries whose target matches the pattern.
     pub fn include(pattern: &str) -> Self {
+        let parts: Vec<String> = pattern.split('*').map(|s| s.to_string()).collect();
         Self {
             pattern: pattern.to_string(),
+            parts,
             mode: Mode::Include,
         }
     }
 
     /// Create a filter that excludes entries whose target matches the pattern.
     pub fn exclude(pattern: &str) -> Self {
+        let parts: Vec<String> = pattern.split('*').map(|s| s.to_string()).collect();
         Self {
             pattern: pattern.to_string(),
+            parts,
             mode: Mode::Exclude,
         }
     }
 
     /// Check whether the given target string matches this filter's glob pattern.
-    fn pattern_matches(&self, target: &str) -> bool {
-        glob_match(&self.pattern, target)
-    }
-}
-
-/// Simple glob matching that supports `*` wildcards.
-///
-/// Each `*` matches zero or more arbitrary characters. The match must cover the
-/// entire input string (not just a prefix/substring).
-fn glob_match(pattern: &str, text: &str) -> bool {
-    let parts: Vec<&str> = pattern.split('*').collect();
-
-    // No wildcards — exact match required.
-    if parts.len() == 1 {
-        return pattern == text;
-    }
-
-    let mut pos = 0;
-
-    for (i, part) in parts.iter().enumerate() {
-        if part.is_empty() {
-            continue;
+    pub(crate) fn pattern_matches(&self, target: &str) -> bool {
+        // No wildcards — exact match required.
+        if self.parts.len() == 1 {
+            return self.pattern == target;
         }
-        if i == 0 {
-            // First segment must match at the start.
-            if !text.starts_with(part) {
-                return false;
+
+        let mut pos = 0;
+
+        for (i, part) in self.parts.iter().enumerate() {
+            if part.is_empty() {
+                continue;
             }
-            pos = part.len();
-        } else if i == parts.len() - 1 {
-            // Last segment must match at the end.
-            if !text[pos..].ends_with(part) {
-                return false;
-            }
-            pos = text.len();
-        } else {
-            // Interior segment: find next occurrence after current position.
-            match text[pos..].find(part) {
-                Some(offset) => pos += offset + part.len(),
-                None => return false,
+            if i == 0 {
+                if !target.starts_with(part.as_str()) {
+                    return false;
+                }
+                pos = part.len();
+            } else if i == self.parts.len() - 1 {
+                if !target[pos..].ends_with(part.as_str()) {
+                    return false;
+                }
+                pos = target.len();
+            } else {
+                match target[pos..].find(part.as_str()) {
+                    Some(offset) => pos += offset + part.len(),
+                    None => return false,
+                }
             }
         }
-    }
 
-    true
+        true
+    }
 }
 
 impl FilterPredicate for TargetFilter {
@@ -104,7 +98,7 @@ impl FilterPredicate for TargetFilter {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use rstest::rstest;
 
@@ -118,7 +112,7 @@ mod tests {
             level,
             target: target.to_string(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: String::new(),
@@ -142,8 +136,9 @@ mod tests {
     #[case("a*b*c", "aXXbYYc", true)]
     #[case("a*b*c", "aXXc", false)]
     fn glob_matching(#[case] pattern: &str, #[case] text: &str, #[case] expected: bool) {
+        let filter = TargetFilter::include(pattern);
         assert_eq!(
-            glob_match(pattern, text),
+            filter.pattern_matches(text),
             expected,
             "glob_match({pattern:?}, {text:?})"
         );

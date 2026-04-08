@@ -217,11 +217,24 @@ pub fn parse_single_function(input: &str) -> Result<AggregateFunction, String> {
             "min" => Ok(AggregateFunction::Min(field.to_string())),
             "max" => Ok(AggregateFunction::Max(field.to_string())),
             "dc" => Ok(AggregateFunction::Dc(field.to_string())),
-            _ => Err(format!("stats: unknown function '{func_name}'")),
+            _ => Err(format!(
+                "stats: unknown function '{func_name}' — expected one of: avg, sum, min, max, dc"
+            )),
         };
     }
 
-    Err(format!("stats: unrecognized token '{input}'"))
+    // Check if the token is a known function name missing its argument
+    let known_with_arg = ["avg", "sum", "min", "max", "dc"];
+    let lower = input.to_lowercase();
+    if known_with_arg.iter().any(|f| lower == *f) {
+        Err(format!(
+            "stats: {input} requires a field argument — use {input}(field_name)"
+        ))
+    } else {
+        Err(format!(
+            "stats: unknown token '{input}' — expected a function: count, avg(field), sum(field), min(field), max(field), dc(field)"
+        ))
+    }
 }
 
 impl PipelineStage for StatsStage {
@@ -322,11 +335,11 @@ mod tests {
     use crate::model::entry::{Level, LogEntry};
     use crate::query::PipelineStage as _;
 
+    use crate::model::entry::FieldMap;
     use rstest::rstest;
-    use std::collections::BTreeMap;
 
     fn make_entry(level: Level, target: &str, fields: &[(&str, Value)]) -> LogEntry {
-        let f: BTreeMap<String, Value> = fields
+        let f: FieldMap = fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();

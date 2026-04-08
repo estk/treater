@@ -78,7 +78,7 @@ impl LogStore for VecStore {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use super::*;
     use crate::model::entry::Level;
@@ -89,7 +89,7 @@ mod tests {
             level: Level::Info,
             target: String::new(),
             message: msg.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: msg.to_string(),

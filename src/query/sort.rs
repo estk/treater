@@ -179,10 +179,10 @@ impl PipelineStage for SortStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::entry::FieldMap;
     use crate::model::entry::{Level, LogEntry, SpanContext};
     use crate::query::{AggregateTable, ColumnAlignment, ColumnDef};
     use rstest::rstest;
-    use std::collections::BTreeMap;
 
     fn make_entry_with_fields(
         level: Level,
@@ -190,7 +190,7 @@ mod tests {
         message: &str,
         fields: &[(&str, Value)],
     ) -> LogEntry {
-        let f: BTreeMap<String, Value> = fields
+        let f: FieldMap = fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();
@@ -212,7 +212,7 @@ mod tests {
         span_name: &str,
         span_fields: &[(&str, Value)],
     ) -> LogEntry {
-        let sf: BTreeMap<String, Value> = span_fields
+        let sf: FieldMap = span_fields
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();
@@ -221,7 +221,7 @@ mod tests {
             level,
             target: target.to_string(),
             message: "test".to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: vec![SpanContext {
                 name: span_name.to_string(),
                 fields: sf,

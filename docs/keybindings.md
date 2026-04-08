@@ -27,6 +27,7 @@
 | `4` | Toggle WARN |
 | `5` | Toggle ERROR |
 | `/` | Enter search mode |
+| `e` | Edit query bar (inline DSL editing) |
 | `:` | Enter command mode |
 
 ### View
@@ -37,7 +38,15 @@
 | `m` | Toggle log/span view mode |
 | `o` | Open file browser |
 | `?` | Toggle help overlay |
-| `q` | Quit |
+| `!` | Show last error/status message |
+| `:q` / `:quit` | Quit (command mode) |
+
+## Input Navigation (all text input modes: `/`, `:`, `e`)
+| Key | Action |
+|-----|--------|
+| `←` / `→` | Move cursor |
+| `Opt+←` / `Opt+→` | Move cursor by word |
+| `Home` / `End` | Jump to start / end |
 
 ## Search Mode (`/`)
 | Key | Action |
@@ -59,11 +68,13 @@
 | Command | Action |
 |---------|--------|
 | `:q` | Quit |
+| `:error` / `:err` | Show last error/status message |
+| `:query <dsl>` | Replace entire filter+pipeline with a DSL query |
 | `:filter <field> <op> <value>` | Add field filter |
 | `:where <expr>` | Boolean filter (AND/OR/NOT with parens) |
 | `:search <text>` | Apply search |
-| `:clear` | Clear all filters |
-| `:clear N` | Remove filter #N (1-based) |
+| `:clear` | Clear all filters and pipeline stages |
+| `:clear N` | Remove filter/stage #N (1-based) |
 | `:clear search` | Clear search only |
 | `:clear levels` | Reset all level toggles |
 | `:clear where` | Clear where expressions only |
@@ -80,8 +91,45 @@
 | `:rex "<pattern>"` | Extract fields from messages via regex |
 | `:back` | Exit table view, return to log view |
 
-### Filter DSL Operators
-`==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`
+### Unified Query DSL (`:query`)
+
+The `:query` command accepts a Splunk-inspired DSL that replaces the entire filter and pipeline state. Filter terms before `|` are implicitly ANDed; pipeline stages follow after `|`.
+
+#### Filter Terms (before `|`)
+| Syntax | Meaning |
+|--------|---------|
+| `"text"` | Substring search on message |
+| `/regex/` | Regex search on message |
+| `level=ERROR` | Single level filter |
+| `level IN (WARN, ERROR)` | Multi-level filter |
+| `target~"myapp::*"` | Target glob include |
+| `target!~"myapp::*"` | Target glob exclude |
+| `field == value` | Field comparison (`=`, `==`, `!=`, `>`, `<`, `>=`, `<=`, `contains`) |
+| `(a == 1 OR b == 2) AND c == 3` | Boolean expression with AND/OR/NOT |
+
+#### Pipeline Stages (after `|`)
+| Stage | Example |
+|-------|---------|
+| `where` | `\| where duration > 100` |
+| `stats` | `\| stats count, avg(duration) by target` |
+| `sort` | `\| sort -count` |
+| `dedup` | `\| dedup message` |
+| `top` | `\| top 10 target` |
+| `rare` | `\| rare 5 level` |
+| `timechart` | `\| timechart span=5m count by level` |
+| `rex` | `\| rex "(?P<ip>\d+\.\d+)"` |
+
+#### Full Examples
+```
+:query level IN (WARN, ERROR) "timeout"
+:query "connection" target~"myapp::*" | stats count by level
+:query level=ERROR | where duration > 100 | sort -duration
+```
+
+TUI actions (level toggles via 1-5, search via /) mutate the query directly. The filter bar displays the current query state as a DSL string.
+
+### Filter Operators
+`==`, `=`, `!=`, `>`, `<`, `>=`, `<=`, `contains`
 
 Examples: `:filter yak < 2`, `:filter service == auth`, `:filter name contains foo`
 
@@ -109,10 +157,24 @@ Examples: `:filter yak < 2`, `:filter service == auth`, `:filter name contains f
 | `h` / `Left` / `Backspace` | Go to parent directory |
 | `Esc` | Close browser |
 
+## Query Edit Mode (`e`)
+| Key | Action |
+|-----|--------|
+| Type text | Edits query DSL |
+| `Enter` | Apply query (parse and filter) |
+| `Backspace` | Delete character |
+| `Tab` | Complete keyword / cycle through matches |
+| `Up` / `Down` | Browse query history |
+| `Esc` | Cancel (discard edits) |
+
 ## Help Mode (`?`)
 | Key | Action |
 |-----|--------|
-| `?` / `Esc` / `q` | Close help |
+| `?` / `Esc` | Close help |
+| `j` / `k` | Scroll down / up |
+| `Ctrl+d` / `Ctrl+u` | Page down / up |
+| `PageDown` / `PageUp` | Page down / up (large) |
+| `g` / `G` | Go to top / bottom |
 
 ## Table/Stats Mode (`:stats`, `:top`, `:rare`, `:timechart`)
 | Key | Action |

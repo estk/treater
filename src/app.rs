@@ -6,12 +6,11 @@ use ratatui::layout::{Constraint, Layout};
 
 use tokio::sync::mpsc;
 
-use crate::filter::field::FieldFilter;
-use crate::filter::level::LevelFilter;
 use crate::filter::where_expr::WhereExpr;
 use crate::model::entry::Level;
 use crate::parse;
 use crate::query::PipelineStage as _;
+use crate::query::ast::FilterTerm;
 use crate::source::browser::FileBrowserState;
 use crate::source::file::spawn_file_source;
 use crate::source::{SourceEvent, SourceId};
@@ -28,6 +27,17 @@ use crate::ui::status_bar::render_status_bar;
 use crate::ui::tab_bar::render_tab_bar;
 use crate::ui::table_view::render_table_view;
 
+/// State for Tab-cycling completion in query edit mode.
+#[derive(Debug, Clone)]
+pub struct CompletionState {
+    pub candidates: Vec<String>,
+    pub index: usize,
+    /// Byte position in the input where the completed word starts.
+    pub insert_pos: usize,
+    /// The original prefix the user typed (before any completion was applied).
+    pub prefix_len: usize,
+}
+
 pub struct App {
     pub tabs: Vec<TabState>,
     pub active_tab: usize,
@@ -37,10 +47,22 @@ pub struct App {
     pub empty_state_message: Option<String>,
     /// Transient status message shown in the status bar (e.g., error feedback).
     pub status_message: Option<String>,
+    /// Preserved copy of the last status message for `:error` / `!` recall.
+    pub last_status_message: Option<String>,
+    /// Persistent query error shown in status bar until query is fixed or cleared.
+    pub query_error: Option<String>,
     /// Command history for `:` commands.
     pub command_history: Vec<String>,
     /// Current position in command history (when browsing with Up/Down).
     pub history_cursor: Option<usize>,
+    /// Tab-completion state for query edit mode.
+    pub completion: Option<CompletionState>,
+    /// Query edit history (for Up/Down browsing in QueryEdit mode).
+    pub query_history: Vec<String>,
+    /// Current position in query history.
+    pub query_history_cursor: Option<usize>,
+    /// Scroll offset for the help overlay.
+    pub help_scroll: usize,
 }
 
 impl App {
@@ -55,6 +77,12 @@ impl App {
             status_message: None,
             command_history: Vec::new(),
             history_cursor: None,
+            help_scroll: 0,
+            last_status_message: None,
+            query_error: None,
+            completion: None,
+            query_history: Vec::new(),
+            query_history_cursor: None,
         }
     }
 
@@ -304,12 +332,16 @@ impl App {
         if key.kind != crossterm::event::KeyEventKind::Press {
             return false;
         }
-        // Clear transient status message on any keypress
+        // Preserve status message for `:error` recall, then clear it
+        if self.status_message.is_some() {
+            self.last_status_message.clone_from(&self.status_message);
+        }
         self.status_message = None;
         match &self.input_mode {
             InputMode::Normal => self.handle_normal_key(key),
             InputMode::Search { .. } => self.handle_search_key(key),
             InputMode::Command { .. } => self.handle_command_key(key),
+            InputMode::QueryEdit { .. } => self.handle_query_edit_key(key),
             InputMode::FileBrowser(_) => self.handle_file_browser_key(key),
             InputMode::Help => self.handle_help_key(key),
         }
@@ -322,10 +354,7 @@ impl App {
             .unwrap_or(0);
 
         match key.code {
-            KeyCode::Char('q') => {
-                self.should_quit = true;
-                false
-            }
+            // Quit via :q command only (no bare 'q' shortcut)
             KeyCode::Tab => {
                 self.next_tab();
                 true
@@ -468,8 +497,28 @@ impl App {
                 self.input_mode = InputMode::FileBrowser(FileBrowserState::new(cwd));
                 true
             }
+            KeyCode::Char('e') => {
+                self.query_error = None;
+                let prefill = self
+                    .active_content_tab()
+                    .map(|tab| tab.query.to_string())
+                    .unwrap_or_default();
+                let cursor = prefill.len();
+                let error = crate::query::ast::Query::parse(&prefill).err();
+                self.input_mode = InputMode::QueryEdit {
+                    input: prefill,
+                    cursor,
+                    error,
+                };
+                true
+            }
             KeyCode::Char('?') => {
+                self.help_scroll = 0;
                 self.input_mode = InputMode::Help;
+                true
+            }
+            KeyCode::Char('!') => {
+                self.status_message = self.last_status_message.clone();
                 true
             }
             KeyCode::Esc => {
@@ -488,15 +537,318 @@ impl App {
 
     fn handle_help_key(&mut self, key: KeyEvent) -> bool {
         match key.code {
-            KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q') => {
+            KeyCode::Char('?') | KeyCode::Esc => {
                 self.input_mode = InputMode::Normal;
+                true
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.help_scroll = self.help_scroll.saturating_add(1);
+                true
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.help_scroll = self.help_scroll.saturating_sub(1);
+                true
+            }
+            KeyCode::Char('d') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.help_scroll = self.help_scroll.saturating_add(10);
+                true
+            }
+            KeyCode::PageDown => {
+                self.help_scroll = self.help_scroll.saturating_add(20);
+                true
+            }
+            KeyCode::Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.help_scroll = self.help_scroll.saturating_sub(10);
+                true
+            }
+            KeyCode::PageUp => {
+                self.help_scroll = self.help_scroll.saturating_sub(20);
+                true
+            }
+            KeyCode::Char('g') => {
+                self.help_scroll = 0;
+                true
+            }
+            KeyCode::Char('G') => {
+                self.help_scroll = usize::MAX;
                 true
             }
             _ => false,
         }
     }
 
+    fn handle_query_edit_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(handled) = self.handle_input_navigation(&key) {
+            return handled;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                // Persist query error so it's visible after exiting edit mode
+                if let InputMode::QueryEdit { error, .. } = &self.input_mode {
+                    self.query_error = error
+                        .as_ref()
+                        .map(|e| format!("query error: {}", e.message));
+                }
+                self.input_mode = InputMode::Normal;
+                true
+            }
+            KeyCode::Enter => {
+                let query_text = self.input_mode.input_text().map(|s| s.to_string());
+                if let Some(text) = query_text {
+                    // Save to query history (dedup consecutive)
+                    if !text.trim().is_empty()
+                        && self.query_history.last().map(|s| s.as_str()) != Some(text.trim())
+                    {
+                        self.query_history.push(text.trim().to_string());
+                    }
+                    self.query_history_cursor = None;
+
+                    if let Some(msg) = self.apply_dsl_query(&text) {
+                        self.status_message = Some(msg.clone());
+                        self.query_error = Some(msg);
+                    } else {
+                        self.query_error = None;
+                    }
+                }
+                self.input_mode = InputMode::Normal;
+                true
+            }
+            KeyCode::Up => {
+                self.query_history_prev();
+                self.revalidate_query_edit();
+                true
+            }
+            KeyCode::Down => {
+                self.query_history_next();
+                self.revalidate_query_edit();
+                true
+            }
+            KeyCode::Tab => {
+                self.handle_tab_completion();
+                true
+            }
+            KeyCode::Backspace => {
+                self.completion = None;
+                self.input_mode.delete_char();
+                self.revalidate_query_edit();
+                true
+            }
+            KeyCode::Char(c) => {
+                self.completion = None;
+                self.input_mode.insert_char(c);
+                self.revalidate_query_edit();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Re-parse the query edit input and update the inline error.
+    fn revalidate_query_edit(&mut self) {
+        if let InputMode::QueryEdit { input, error, .. } = &mut self.input_mode {
+            let trimmed = input.trim();
+            *error = if trimmed.is_empty() {
+                None
+            } else {
+                crate::query::ast::Query::parse(trimmed).err()
+            };
+        }
+    }
+
+    fn handle_tab_completion(&mut self) {
+        let (input, cursor) = match &self.input_mode {
+            InputMode::QueryEdit { input, cursor, .. } => (input.clone(), *cursor),
+            _ => return,
+        };
+
+        if let Some(ref mut state) = self.completion {
+            // Cycling: undo the previous completion, apply the next one
+            state.index = (state.index + 1) % state.candidates.len();
+            let candidate = &state.candidates[state.index];
+            let mut new_input = input[..state.insert_pos].to_string();
+            new_input.push_str(candidate);
+            new_input.push_str(&input[state.insert_pos + state.prefix_len..]);
+            let new_cursor = state.insert_pos + candidate.len();
+            state.prefix_len = candidate.len();
+            self.input_mode = InputMode::QueryEdit {
+                input: new_input,
+                cursor: new_cursor,
+                error: None,
+            };
+        } else {
+            // First Tab: compute candidates from the active tab's store
+            let empty_store = crate::model::store::VecStore::new();
+            let store = self
+                .active_content_tab()
+                .map(|t| &t.store)
+                .unwrap_or(&empty_store);
+            let candidates = crate::query::complete::completions(&input, cursor, store);
+            if candidates.is_empty() {
+                return;
+            }
+            let insert_pos = crate::query::complete::prefix_start(&input, cursor);
+
+            // Apply first candidate
+            let first = candidates[0].clone();
+            let mut new_input = input[..insert_pos].to_string();
+            new_input.push_str(&first);
+            new_input.push_str(&input[cursor..]);
+            let new_cursor = insert_pos + first.len();
+            let first_len = first.len();
+
+            self.completion = Some(CompletionState {
+                candidates,
+                index: 0,
+                insert_pos,
+                prefix_len: first_len,
+            });
+            self.input_mode = InputMode::QueryEdit {
+                input: new_input,
+                cursor: new_cursor,
+                error: None,
+            };
+        }
+        self.revalidate_query_edit();
+    }
+
+    fn query_history_prev(&mut self) {
+        if self.query_history.is_empty() {
+            return;
+        }
+        let new_cursor = match self.query_history_cursor {
+            None => self.query_history.len() - 1,
+            Some(0) => 0,
+            Some(n) => n - 1,
+        };
+        self.query_history_cursor = Some(new_cursor);
+        let q = self.query_history[new_cursor].clone();
+        let cursor = q.len();
+        self.input_mode = InputMode::QueryEdit {
+            input: q,
+            cursor,
+            error: None,
+        };
+    }
+
+    fn query_history_next(&mut self) {
+        let Some(current) = self.query_history_cursor else {
+            return;
+        };
+        if current + 1 >= self.query_history.len() {
+            self.query_history_cursor = None;
+            self.input_mode = InputMode::QueryEdit {
+                input: String::new(),
+                cursor: 0,
+                error: None,
+            };
+        } else {
+            let new_cursor = current + 1;
+            self.query_history_cursor = Some(new_cursor);
+            let q = self.query_history[new_cursor].clone();
+            let cursor = q.len();
+            self.input_mode = InputMode::QueryEdit {
+                input: q,
+                cursor,
+                error: None,
+            };
+        }
+    }
+
+    /// Parse a DSL string and apply it as the current tab's query.
+    /// Returns an error message if parsing or execution fails.
+    fn apply_dsl_query(&mut self, dsl: &str) -> Option<String> {
+        let dsl = dsl.trim();
+        if dsl.is_empty() {
+            if let Some(tab) = self.active_content_tab_mut() {
+                tab.clear_filters();
+            }
+            return None;
+        }
+
+        match crate::query::ast::Query::parse(dsl) {
+            Ok(query) => {
+                if let Some(tab) = self.active_content_tab_mut() {
+                    tab.query = query;
+                    tab.filter_dirty = true;
+                    tab.refilter();
+
+                    if !tab.query.stages.is_empty() {
+                        let pre_pipeline_count = tab.filtered_ids.len();
+                        match tab.query.compile_stages() {
+                            Ok(pipeline) => {
+                                let ids = tab.filtered_ids.clone();
+                                match pipeline.execute(ids, &tab.store) {
+                                    Ok(result) => match result {
+                                        crate::query::QueryResult::Aggregate(table) => {
+                                            tab.view.mode = crate::state::view::ViewMode::Table;
+                                            tab.view.selected = 0;
+                                            tab.view.scroll_offset = 0;
+                                            tab.query_result =
+                                                Some(crate::query::QueryResult::Aggregate(table));
+                                        }
+                                        crate::query::QueryResult::Entries(ids) => {
+                                            let post_count = ids.len();
+                                            tab.filtered_ids = ids;
+                                            tab.view.selected = 0;
+                                            tab.view.scroll_offset = 0;
+                                            if post_count == 0 && pre_pipeline_count > 0 {
+                                                let field_hint =
+                                                    diagnose_missing_fields(&tab.query, &tab.store);
+                                                return Some(format!(
+                                                    "pipeline matched 0 of {pre_pipeline_count} entries{field_hint}"
+                                                ));
+                                            }
+                                        }
+                                    },
+                                    Err(e) => return Some(format!("query error: {e}")),
+                                }
+                            }
+                            Err(e) => return Some(e.message),
+                        }
+                    }
+                }
+                None
+            }
+            Err(e) => Some(format!("query error: {e}")),
+        }
+    }
+
+    /// Handle navigation keys shared by all text input modes (Search, Command, QueryEdit).
+    /// Returns Some(true) if handled, None if not a navigation key.
+    fn handle_input_navigation(&mut self, key: &KeyEvent) -> Option<bool> {
+        match key.code {
+            KeyCode::Left if key.modifiers.contains(KeyModifiers::ALT) => {
+                self.input_mode.cursor_word_left();
+                Some(true)
+            }
+            KeyCode::Right if key.modifiers.contains(KeyModifiers::ALT) => {
+                self.input_mode.cursor_word_right();
+                Some(true)
+            }
+            KeyCode::Left => {
+                self.input_mode.cursor_left();
+                Some(true)
+            }
+            KeyCode::Right => {
+                self.input_mode.cursor_right();
+                Some(true)
+            }
+            KeyCode::Home => {
+                self.input_mode.cursor_home();
+                Some(true)
+            }
+            KeyCode::End => {
+                self.input_mode.cursor_end();
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
     fn handle_search_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(handled) = self.handle_input_navigation(&key) {
+            return handled;
+        }
         match key.code {
             KeyCode::Esc => {
                 self.input_mode = InputMode::Normal;
@@ -525,6 +877,9 @@ impl App {
     }
 
     fn handle_command_key(&mut self, key: KeyEvent) -> bool {
+        if let Some(handled) = self.handle_input_navigation(&key) {
+            return handled;
+        }
         match key.code {
             KeyCode::Esc => {
                 self.input_mode = InputMode::Normal;
@@ -673,33 +1028,20 @@ impl App {
         self.history_cursor = None;
         self.status_message = None;
 
-        if cmd == "q" {
+        if cmd == "q" || cmd == "quit" {
             self.should_quit = true;
         } else if cmd == "clear" {
             if let Some(tab) = self.active_content_tab_mut() {
                 tab.clear_filters();
             }
         } else if let Some(rest) = cmd.strip_prefix("clear ") {
-            // :clear N — remove a specific filter by combined index (1-based):
-            // field_filters first, then where_exprs.
+            // :clear N — remove a specific filter/stage by combined index (1-based).
             match rest.trim().parse::<usize>() {
                 Ok(n) if n >= 1 => {
-                    if let Some(tab) = self.active_content_tab_mut() {
-                        let idx = n - 1;
-                        let num_field = tab.field_filters.len();
-                        let num_where = tab.where_exprs.len();
-                        if idx < num_field {
-                            tab.field_filters.remove(idx);
-                            tab.filter_dirty = true;
-                            tab.refilter();
-                        } else if idx < num_field + num_where {
-                            tab.where_exprs.remove(idx - num_field);
-                            tab.filter_dirty = true;
-                            tab.refilter();
-                        } else {
-                            self.status_message =
-                                Some(format!("no filter #{n} (have {})", num_field + num_where));
-                        }
+                    if let Some(tab) = self.active_content_tab_mut()
+                        && let Err(msg) = tab.clear_filter_by_index(n - 1)
+                    {
+                        self.status_message = Some(msg);
                     }
                 }
                 _ => {
@@ -714,14 +1056,20 @@ impl App {
                         }
                         "levels" => {
                             if let Some(tab) = self.active_content_tab_mut() {
-                                tab.level_filter = LevelFilter::all();
+                                tab.query
+                                    .filter
+                                    .terms
+                                    .retain(|t| !matches!(t, FilterTerm::Level(_)));
                                 tab.filter_dirty = true;
                                 tab.refilter();
                             }
                         }
                         "where" => {
                             if let Some(tab) = self.active_content_tab_mut() {
-                                tab.where_exprs.clear();
+                                tab.query
+                                    .filter
+                                    .terms
+                                    .retain(|t| !matches!(t, FilterTerm::Expr(_)));
                                 tab.filter_dirty = true;
                                 tab.refilter();
                             }
@@ -733,10 +1081,10 @@ impl App {
                 }
             }
         } else if let Some(rest) = cmd.strip_prefix("filter ") {
-            match FieldFilter::parse(rest) {
-                Ok(filter) => {
+            match WhereExpr::parse(rest) {
+                Ok(expr) => {
                     if let Some(tab) = self.active_content_tab_mut() {
-                        tab.add_field_filter(filter);
+                        tab.add_field_filter_expr(expr);
                     }
                 }
                 Err(e) => {
@@ -974,6 +1322,21 @@ impl App {
                     self.status_message = Some(format!("timechart error: {e}"));
                 }
             }
+        } else if let Some(rest) = cmd.strip_prefix("query ") {
+            let dsl = rest.trim();
+            if dsl.is_empty() {
+                self.status_message = Some("query: expected DSL expression".to_string());
+            } else if let Some(msg) = self.apply_dsl_query(dsl) {
+                self.status_message = Some(msg.clone());
+                self.query_error = Some(msg);
+            } else {
+                self.query_error = None;
+            }
+        } else if cmd == "error" || cmd == "err" {
+            self.status_message = self
+                .last_status_message
+                .clone()
+                .or_else(|| Some("no recent messages".to_string()));
         } else if cmd == "back" {
             if let Some(tab) = self.active_content_tab_mut() {
                 tab.clear_query();
@@ -992,7 +1355,7 @@ impl App {
             if let InputMode::FileBrowser(ref state) = self.input_mode {
                 render_file_browser(frame, area, state);
             } else if matches!(self.input_mode, InputMode::Help) {
-                render_help(frame, area);
+                render_help(frame, area, self.help_scroll);
             } else {
                 let msg = ratatui::widgets::Paragraph::new(
                     "No files loaded. Press 'o' to browse, or pass files as arguments.",
@@ -1005,22 +1368,23 @@ impl App {
             return;
         }
 
-        let has_active_filters = self
-            .active_content_tab()
-            .is_some_and(|tab| tab.has_active_filters());
-
         let detail_open = self
             .active_content_tab()
             .is_some_and(|tab| tab.view.detail_open);
 
-        let filter_bar_height = if has_active_filters { 1 } else { 0 };
+        let in_query_edit = matches!(&self.input_mode, InputMode::QueryEdit { .. });
+        let filter_bar_height: u16 = if in_query_edit || self.query_error.is_some() {
+            2
+        } else {
+            1
+        };
 
         let chunks = if detail_open {
             Layout::vertical([
                 Constraint::Length(1),                 // tab bar
                 Constraint::Percentage(50),            // log view
                 Constraint::Min(3),                    // detail pane
-                Constraint::Length(filter_bar_height), // filter bar (conditional)
+                Constraint::Length(filter_bar_height), // filter bar
                 Constraint::Length(1),                 // status/search/command bar
             ])
             .split(area)
@@ -1029,7 +1393,7 @@ impl App {
                 Constraint::Length(1),                 // tab bar
                 Constraint::Min(3),                    // log view
                 Constraint::Length(0),                 // detail pane (hidden)
-                Constraint::Length(filter_bar_height), // filter bar (conditional)
+                Constraint::Length(filter_bar_height), // filter bar
                 Constraint::Length(1),                 // status/search/command bar
             ])
             .split(area)
@@ -1080,9 +1444,25 @@ impl App {
                 }
             }
 
-            if has_active_filters {
-                render_filter_bar(frame, chunks[3], tab);
-            }
+            let edit_state = match &self.input_mode {
+                InputMode::QueryEdit {
+                    input,
+                    cursor,
+                    error,
+                } => Some(crate::ui::filter_bar::QueryEditState {
+                    input: input.as_str(),
+                    cursor: *cursor,
+                    error: error.as_ref(),
+                }),
+                _ => None,
+            };
+            render_filter_bar(
+                frame,
+                chunks[3],
+                tab,
+                edit_state,
+                self.query_error.as_deref(),
+            );
         }
 
         match &self.input_mode {
@@ -1092,7 +1472,10 @@ impl App {
             InputMode::Command { input, cursor } => {
                 render_command_bar(frame, chunks[4], input, *cursor);
             }
-            InputMode::Normal | InputMode::FileBrowser(_) | InputMode::Help => {
+            InputMode::Normal
+            | InputMode::FileBrowser(_)
+            | InputMode::Help
+            | InputMode::QueryEdit { .. } => {
                 render_status_bar(frame, chunks[4], self);
             }
         }
@@ -1104,7 +1487,7 @@ impl App {
 
         // Help overlay (rendered on top of everything)
         if matches!(self.input_mode, InputMode::Help) {
-            render_help(frame, area);
+            render_help(frame, area, self.help_scroll);
         }
     }
 }
@@ -1112,6 +1495,70 @@ impl App {
 impl Default for App {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Check if any field names referenced in pipeline where-stages are absent
+/// from the log store. Returns a hint string for the error message.
+fn diagnose_missing_fields(
+    query: &crate::query::ast::Query,
+    store: &crate::model::store::VecStore,
+) -> String {
+    let mut referenced_fields: Vec<String> = Vec::new();
+    for stage in &query.stages {
+        if let crate::query::ast::Stage::Where(args, _) = stage
+            && let Ok(expr) = WhereExpr::parse(args)
+        {
+            collect_expr_fields(&expr, &mut referenced_fields);
+        }
+    }
+    if referenced_fields.is_empty() {
+        return String::new();
+    }
+
+    // Sample up to 100 entries to check which fields exist
+    let sample: Vec<_> = store.iter().take(100).map(|(_, e)| e).collect();
+    if sample.is_empty() {
+        return String::new();
+    }
+
+    let mut missing: Vec<&str> = Vec::new();
+    for field in &referenced_fields {
+        if matches!(field.as_str(), "level" | "target" | "message") {
+            continue;
+        }
+        let found = sample.iter().any(|entry| {
+            entry.fields.get(field.as_str()).is_some()
+                || entry
+                    .spans
+                    .iter()
+                    .any(|s| s.fields.get(field.as_str()).is_some())
+        });
+        if !found {
+            missing.push(field);
+        }
+    }
+
+    if missing.is_empty() {
+        String::new()
+    } else {
+        let fields = missing.join(", ");
+        format!(" — field(s) not found in any entry: {fields}")
+    }
+}
+
+fn collect_expr_fields(expr: &WhereExpr, out: &mut Vec<String>) {
+    match expr {
+        WhereExpr::Comparison { field, .. } => {
+            out.push(field.clone());
+        }
+        WhereExpr::And(lhs, rhs) | WhereExpr::Or(lhs, rhs) => {
+            collect_expr_fields(lhs, out);
+            collect_expr_fields(rhs, out);
+        }
+        WhereExpr::Not(inner) => {
+            collect_expr_fields(inner, out);
+        }
     }
 }
 
@@ -1147,7 +1594,7 @@ mod tests {
             level,
             target: "test".to_string(),
             message: message.to_string(),
-            fields: std::collections::BTreeMap::new(),
+            fields: crate::model::entry::FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: message.to_string(),
@@ -1197,10 +1644,10 @@ mod tests {
     }
 
     #[test]
-    fn quit_on_q() {
+    fn q_key_does_not_quit() {
         let mut app = setup_app_with_entries();
         app.handle_event(Event::Key(make_key(KeyCode::Char('q'))));
-        assert!(app.should_quit);
+        assert!(!app.should_quit);
     }
 
     #[test]
@@ -1499,7 +1946,7 @@ mod tests {
         app.handle_event(Event::Key(make_key(KeyCode::Enter)));
 
         assert!(app.input_mode.is_normal());
-        assert_eq!(app.active_content_tab().unwrap().field_filters.len(), 1);
+        assert!(app.active_content_tab().unwrap().has_active_filters());
     }
 
     #[test]
@@ -1527,9 +1974,8 @@ mod tests {
         app.handle_event(Event::Key(make_key(KeyCode::Enter)));
 
         let tab = app.active_content_tab().unwrap();
-        assert!(tab.search_text.is_none());
-        assert!(tab.field_filters.is_empty());
-        assert!(tab.level_filter.is_all());
+        assert!(tab.search_text().is_none());
+        assert!(!tab.has_active_filters());
         assert_eq!(tab.filtered_ids.len(), 2);
     }
 
@@ -1550,7 +1996,7 @@ mod tests {
 
         assert!(app.input_mode.is_normal());
         let tab = app.active_content_tab().unwrap();
-        assert_eq!(tab.search_text.as_deref(), Some("hello"));
+        assert_eq!(tab.search_text(), Some("hello"));
         assert_eq!(tab.filtered_ids.len(), 1);
     }
 
@@ -1568,11 +2014,11 @@ mod tests {
         app.handle_event(Event::Key(make_key(KeyCode::Enter)));
 
         let tab = app.active_content_tab().unwrap();
-        assert_eq!(tab.field_filters.len(), 1, "filter should have been added");
+        assert!(tab.has_active_filters(), "filter should have been added");
         // Entries with span field yak=1 should match (yak < 2)
         // In full.log: lines with shave{yak=1} are indices 2 and 3
         assert!(
-            tab.filtered_ids.len() > 0,
+            !tab.filtered_ids.is_empty(),
             "filter should match entries with yak=1 (which is < 2)"
         );
         assert_eq!(tab.filtered_ids.len(), 2, "exactly 2 entries have yak=1");
@@ -1591,9 +2037,81 @@ mod tests {
         app.handle_event(Event::Key(make_key(KeyCode::Enter)));
 
         let tab = app.active_content_tab().unwrap();
-        assert_eq!(tab.field_filters.len(), 1);
+        assert!(tab.has_active_filters());
         // JSON fixture: entries with span yak=1 are indices 2 and 3
         assert_eq!(tab.filtered_ids.len(), 2);
+    }
+
+    #[test]
+    fn command_query_dsl_replaces_filter() {
+        let mut app = setup_app_with_entries();
+        assert_eq!(app.active_content_tab().unwrap().filtered_ids.len(), 20);
+
+        // Type :query "msg 0" — should filter to entries containing "msg 0"
+        app.handle_event(Event::Key(make_key(KeyCode::Char(':'))));
+        for ch in r#"query "msg 0""#.chars() {
+            app.handle_event(Event::Key(make_key(KeyCode::Char(ch))));
+        }
+        app.handle_event(Event::Key(make_key(KeyCode::Enter)));
+
+        let tab = app.active_content_tab().unwrap();
+        assert!(tab.has_active_filters());
+        assert_eq!(tab.filtered_ids.len(), 1);
+        assert_eq!(tab.query.to_string(), r#""msg 0""#);
+    }
+
+    #[test]
+    fn command_query_invalid_shows_error() {
+        let mut app = setup_app_with_entries();
+
+        app.handle_event(Event::Key(make_key(KeyCode::Char(':'))));
+        for ch in "query | unknownstage foo".chars() {
+            app.handle_event(Event::Key(make_key(KeyCode::Char(ch))));
+        }
+        app.handle_event(Event::Key(make_key(KeyCode::Enter)));
+
+        assert!(app.status_message.is_some());
+    }
+
+    #[test]
+    fn query_pipeline_where_filters_entries() {
+        let mut app = setup_app_with_entries();
+        assert_eq!(app.active_content_tab().unwrap().filtered_ids.len(), 20);
+
+        // Use a pipeline where stage: "msg 1" matches entries, then
+        // | where message contains "msg 1" should keep only those with "msg 1" in message
+        app.handle_event(Event::Key(make_key(KeyCode::Char(':'))));
+        for ch in r#"query | where message contains "msg 1""#.chars() {
+            app.handle_event(Event::Key(make_key(KeyCode::Char(ch))));
+        }
+        app.handle_event(Event::Key(make_key(KeyCode::Enter)));
+
+        let tab = app.active_content_tab().unwrap();
+        // "msg 1", "msg 10", "msg 11", ..., "msg 19" = 11 entries
+        assert_eq!(tab.filtered_ids.len(), 11);
+    }
+
+    #[test]
+    fn query_pipeline_where_missing_field_shows_diagnostic() {
+        let mut app = setup_app_with_entries();
+
+        app.handle_event(Event::Key(make_key(KeyCode::Char(':'))));
+        for ch in r#"query | where nonexistent_field == "foo""#.chars() {
+            app.handle_event(Event::Key(make_key(KeyCode::Char(ch))));
+        }
+        app.handle_event(Event::Key(make_key(KeyCode::Enter)));
+
+        // Should have 0 filtered entries
+        assert_eq!(app.active_content_tab().unwrap().filtered_ids.len(), 0);
+        // Should show diagnostic mentioning the missing field
+        let msg = app
+            .status_message
+            .as_ref()
+            .expect("should have status message");
+        assert!(
+            msg.contains("nonexistent_field"),
+            "diagnostic should mention the missing field, got: {msg}"
+        );
     }
 
     #[test]
@@ -1612,6 +2130,6 @@ mod tests {
             app.active_content_tab().unwrap().filtered_ids.len(),
             count_before
         );
-        assert!(app.active_content_tab().unwrap().field_filters.is_empty());
+        assert!(!app.active_content_tab().unwrap().has_active_filters());
     }
 }

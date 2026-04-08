@@ -120,7 +120,7 @@ impl Default for SpanViewState {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use crate::model::entry::{Level, LogEntry, SpanContext, Value};
     use crate::model::store::{LogStore as _, VecStore};
@@ -143,7 +143,7 @@ mod tests {
             level: Level::Info,
             target: String::new(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans,
             source_location: None,
             raw: message.to_string(),

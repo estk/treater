@@ -4,6 +4,26 @@ use crate::model::entry::LogEntry;
 
 use super::predicate::FilterPredicate;
 
+/// Case-insensitive ASCII substring match without heap allocation.
+/// Assumes `needle` is already lowercase and ASCII.
+///
+/// Uses a byte-level sliding window with `eq_ignore_ascii_case`. LLVM
+/// auto-vectorizes the inner comparison effectively for typical message
+/// lengths (~50-200 bytes). Explicit SIMD (memchr) was benchmarked and
+/// found slower for short haystacks due to iteration overhead.
+fn contains_ignore_case(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let h = haystack.as_bytes();
+    let n = needle.as_bytes();
+    if n.len() > h.len() {
+        return false;
+    }
+    h.windows(n.len())
+        .any(|window| window.eq_ignore_ascii_case(n))
+}
+
 /// Filter that searches the message field via substring or regex.
 #[derive(Debug, Clone)]
 pub struct SearchFilter {
@@ -64,8 +84,10 @@ impl FilterPredicate for SearchFilter {
                 if *case_sensitive {
                     entry.message.contains(needle.as_str())
                 } else {
-                    let lower = entry.message.to_lowercase();
-                    lower.contains(needle_lower.as_deref().unwrap_or(needle))
+                    // Case-insensitive substring match without allocating a
+                    // lowercased copy of the message on every call.
+                    let needle = needle_lower.as_deref().unwrap_or(needle);
+                    contains_ignore_case(&entry.message, needle)
                 }
             }
             SearchKind::Regex { regex, .. } => regex.is_match(&entry.message),
@@ -91,7 +113,7 @@ impl FilterPredicate for SearchFilter {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use rstest::rstest;
 
@@ -105,7 +127,7 @@ mod tests {
             level,
             target: target.to_string(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: String::new(),

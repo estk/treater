@@ -47,11 +47,11 @@ Aggregation (stats, top, sort, dedup, timechart) is implemented as composable `P
 ## Aggregation Produces Snapshots, Not Live Views
 When `:stats count by level` runs, it computes from the current `filtered_ids` and stores the result. New entries from tailing do not auto-update the stats table. The user re-runs the command to refresh. This avoids incremental aggregation complexity and keeps the mental model simple.
 
-## Existing Filter Logic Stays As-Is
-`TabState::refilter()` remains the implicit "stage 0" of any pipeline. The level, search, field, and where filters are always applied first, and explicit pipeline stages refine from there. This avoids a risky refactor of well-tested code.
+## ~~Existing Filter Logic Stays As-Is~~ (superseded by Unified Query DSL)
+See "Unified Query DSL" below. The separate filter fields (`level_filter`, `search_text`, `field_filters`, `where_exprs`) have been replaced by a single `Query` AST.
 
-## WhereExpr: Pratt Parser over Grammar Library
-Boolean filter expressions (`AND`/`OR`/`NOT` with precedence and parens) use a hand-rolled Pratt parser rather than a parser combinator library. The grammar is simple enough that a dependency isn't justified. Precedence: NOT > AND > OR.
+## ~~WhereExpr: Pratt Parser over Grammar Library~~ (superseded by winnow)
+See "winnow for DSL Parsing" below. The Pratt parsing technique is preserved but implemented using winnow combinators.
 
 ## Pseudo-Fields for Built-In Properties
 `level`, `target`, and `message` are accessible in all filter and query stages via `LogEntry::resolve_field()` without being in the `fields` BTreeMap. Field resolution order: pseudo-fields, then `entry.fields`, then span fields. This matches user intuition.
@@ -64,3 +64,9 @@ Boolean filter expressions (`AND`/`OR`/`NOT` with precedence and parens) use a h
 
 ## Per-Level Counts in Status Bar
 The status bar always shows `E:12 W:45 I:2891 D:463 T:0` -- per-level counts of filtered entries. Computed during `refilter()` in the same loop (zero extra cost). Gives instant distribution awareness without running `:stats`.
+
+## Unified Query DSL (supersedes "Existing Filter Logic Stays As-Is")
+All filter state (level toggles, search text, field comparisons, where expressions) is represented by a single `Query` AST. TUI actions (level toggle via 1-5, search via /) mutate the `Query` directly; it serializes to a Splunk-inspired DSL string shown in the filter bar. Users can also type the full DSL via `:query <dsl>`. This replaces the previous design where `level_filter`, `search_text`, `field_filters`, and `where_exprs` were separate fields on `TabState`.
+
+## winnow for DSL Parsing
+The unified DSL parser and the `WhereExpr` boolean expression parser both use winnow (parser combinators). Chosen over hand-rolled parsing for composable error infrastructure (`ContextError` + `cut_err()`) that produces precise positional error messages in the TUI status bar. The Pratt parsing technique (binding power) for operator precedence works naturally within winnow.

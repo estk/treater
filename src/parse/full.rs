@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::model::entry::{LogEntry, SpanContext, Value};
+#[cfg(test)]
+use crate::model::entry::Value;
+use crate::model::entry::{FieldMap, LogEntry, SpanContext};
 use crate::parse::LineParser;
 use crate::parse::common::{parse_kv_fields, parse_level, parse_timestamp};
 
@@ -166,17 +167,17 @@ fn split_target_and_body(s: &str) -> Option<(String, &str)> {
 /// everything before them. If the entire body consists of kv-like pairs with no
 /// preceding free-text, we treat it all as the message (no structured fields),
 /// since tracing_subscriber can produce messages that look like `key=val key=val`.
-fn split_message_and_fields(body: &str) -> (String, BTreeMap<String, Value>) {
+fn split_message_and_fields(body: &str) -> (String, FieldMap) {
     let body = body.trim();
     if body.is_empty() {
-        return (String::new(), BTreeMap::new());
+        return (String::new(), FieldMap::new());
     }
 
     // If the entire body is nothing but kv pairs, treat it as the message.
     // This handles cases like `yak=1 shaved=true` which is a formatted message,
     // not structured fields.
     if ALL_KV.is_match(body) {
-        return (body.to_string(), BTreeMap::new());
+        return (body.to_string(), FieldMap::new());
     }
 
     // Try to find trailing key=value pairs
@@ -190,7 +191,7 @@ fn split_message_and_fields(body: &str) -> (String, BTreeMap<String, Value>) {
     }
 
     // No trailing fields found — entire body is the message
-    (body.to_string(), BTreeMap::new())
+    (body.to_string(), FieldMap::new())
 }
 
 #[cfg(test)]

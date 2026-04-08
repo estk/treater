@@ -70,7 +70,7 @@ impl FilterPredicate for LevelFilter {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use rstest::rstest;
 
@@ -82,7 +82,7 @@ mod tests {
             level,
             target: target.to_string(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: String::new(),

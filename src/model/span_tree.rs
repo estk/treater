@@ -184,6 +184,7 @@ impl SpanTree {
 mod tests {
     use std::collections::BTreeMap;
 
+    use crate::model::entry::FieldMap;
     use rstest::rstest;
 
     use crate::model::entry::{Level, LogEntry, SpanContext, Value};
@@ -197,7 +198,7 @@ mod tests {
             level,
             target: String::new(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans,
             source_location: None,
             raw: message.to_string(),

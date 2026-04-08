@@ -1,9 +1,8 @@
-use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::model::entry::{LogEntry, SourceLocation, SpanContext, Value};
+use crate::model::entry::{FieldMap, LogEntry, SourceLocation, SpanContext, Value};
 use crate::parse::LineParser;
 use crate::parse::common::{parse_level, parse_timestamp};
 
@@ -53,8 +52,8 @@ fn starts_with_timestamp(line: &str) -> bool {
 
 /// Parse comma-separated `key: value` fields from the pretty format.
 /// For the header line, fields are appended after the message text with `, key: value` pairs.
-fn parse_pretty_header_fields(rest: &str) -> (String, BTreeMap<String, Value>) {
-    let mut fields = BTreeMap::new();
+fn parse_pretty_header_fields(rest: &str) -> (String, FieldMap) {
+    let mut fields = FieldMap::new();
 
     // Pretty format uses ", key: value" for fields in the header line.
     // The message and fields are comma-separated. We need to figure out which
@@ -80,15 +79,17 @@ fn parse_pretty_header_fields(rest: &str) -> (String, BTreeMap<String, Value>) {
     // instead of `, key: value` style. This happens for some event fields in pretty format.
     // Check if the message itself contains `key=value` pairs at the end.
     let (clean_message, kv_fields) = extract_trailing_eq_fields(&message);
-    fields.extend(kv_fields);
+    for (k, v) in kv_fields {
+        fields.insert(k, v);
+    }
 
     (clean_message, fields)
 }
 
 /// Extract trailing `key=value` pairs from a string (for pretty format lines that
 /// use `=` instead of `: ` for event fields).
-fn extract_trailing_eq_fields(s: &str) -> (String, BTreeMap<String, Value>) {
-    let mut fields = BTreeMap::new();
+fn extract_trailing_eq_fields(s: &str) -> (String, FieldMap) {
+    let mut fields = FieldMap::new();
     let tokens: Vec<&str> = s.split_whitespace().collect();
 
     let mut kv_start = tokens.len();
@@ -150,7 +151,7 @@ fn parse_in_line(line: &str) -> Option<SpanContext> {
     let fields = if let Some(fields_match) = caps.name("fields") {
         let fields_str = fields_match.as_str();
         // Fields are comma-separated `key: value` pairs
-        let mut map = BTreeMap::new();
+        let mut map = FieldMap::new();
         for segment in fields_str.split(", ") {
             if let Some((key, val)) = parse_colon_kv(segment.trim()) {
                 map.insert(key, val);
@@ -158,7 +159,7 @@ fn parse_in_line(line: &str) -> Option<SpanContext> {
         }
         map
     } else {
-        BTreeMap::new()
+        FieldMap::new()
     };
 
     Some(SpanContext { name, fields })

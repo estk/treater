@@ -1,13 +1,10 @@
 use super::view::ViewState;
-use crate::filter::field::FieldFilter;
-use crate::filter::level::LevelFilter;
-use crate::filter::predicate::FilterPredicate as _;
-use crate::filter::search::SearchFilter;
 use crate::filter::where_expr::WhereExpr;
 use crate::model::entry::{Level, LogEntry};
 use crate::model::span_tree::SpanTree;
 use crate::model::store::{LogStore as _, VecStore};
 use crate::query::QueryResult;
+use crate::query::ast::{FilterTerm, LevelSet, Query, Stage};
 use crate::source::SourceId;
 use crate::state::span_view_state::SpanViewState;
 
@@ -24,10 +21,6 @@ pub struct TabState {
     pub label: String,
     pub store: VecStore,
     pub view: ViewState,
-    pub level_filter: LevelFilter,
-    pub search_text: Option<String>,
-    pub field_filters: Vec<FieldFilter>,
-    pub where_exprs: Vec<WhereExpr>,
     pub filtered_ids: Vec<usize>,
     /// Per-level counts of filtered entries, indexed by `Level::index()`.
     /// Order: [Trace, Debug, Info, Warn, Error].
@@ -41,6 +34,9 @@ pub struct TabState {
     pub span_view_state: SpanViewState,
     /// Result of the last query pipeline execution (e.g., :stats).
     pub query_result: Option<QueryResult>,
+    /// Unified DSL query — the single source of truth for all filtering and
+    /// pipeline state.
+    pub query: Query,
 }
 
 impl TabState {
@@ -49,10 +45,6 @@ impl TabState {
             label: label.into(),
             store: VecStore::new(),
             view: ViewState::new(),
-            level_filter: LevelFilter::all(),
-            search_text: None,
-            field_filters: Vec::new(),
-            where_exprs: Vec::new(),
             filtered_ids: Vec::new(),
             level_counts: [0; 5],
             filter_dirty: true,
@@ -62,6 +54,7 @@ impl TabState {
             span_tree: None,
             span_view_state: SpanViewState::new(),
             query_result: None,
+            query: Query::default(),
         }
     }
 
@@ -116,35 +109,26 @@ impl TabState {
         self.filter_dirty = true;
     }
 
-    /// Rebuild filtered_ids from the store using the current level_filter, search_text,
-    /// and field_filters.
+    /// Rebuild filtered_ids from the store using the current query filter.
     pub fn refilter(&mut self) {
-        let search_filter = self
-            .search_text
-            .as_ref()
-            .filter(|s| !s.is_empty())
-            .map(|s| SearchFilter::text(s, false));
+        self.execute_query();
+    }
+
+    /// Execute the unified query against the store.
+    pub fn execute_query(&mut self) {
+        let predicates = match self.query.filter.compile() {
+            Ok(p) => p,
+            Err(_) => return,
+        };
 
         self.filtered_ids = Vec::new();
         self.level_counts = [0; 5];
 
         for (id, entry) in self.store.iter() {
-            if !self.level_filter.matches(entry) {
-                continue;
+            if predicates.iter().all(|p| p.matches(entry)) {
+                self.filtered_ids.push(id);
+                self.level_counts[entry.level.index()] += 1;
             }
-            if let Some(ref sf) = search_filter
-                && !sf.matches(entry)
-            {
-                continue;
-            }
-            if !self.field_filters.iter().all(|ff| ff.matches(entry)) {
-                continue;
-            }
-            if !self.where_exprs.iter().all(|w| w.matches(entry)) {
-                continue;
-            }
-            self.filtered_ids.push(id);
-            self.level_counts[entry.level.index()] += 1;
         }
 
         self.filter_dirty = false;
@@ -165,40 +149,118 @@ impl TabState {
         self.store.get(*store_id)
     }
 
-    /// Toggle a specific log level and refilter.
+    // --- Query mutation helpers ---
+
+    /// Toggle a specific log level in the query and refilter.
     pub fn toggle_level(&mut self, level: Level) {
-        self.level_filter.toggle(level);
+        // Find existing Level term or create one
+        let existing = self
+            .query
+            .filter
+            .terms
+            .iter_mut()
+            .find(|t| matches!(t, FilterTerm::Level(_)));
+
+        if let Some(FilterTerm::Level(set)) = existing {
+            set.toggle(level);
+            // If all levels are now enabled, remove the term entirely
+            if set.is_all() {
+                self.query
+                    .filter
+                    .terms
+                    .retain(|t| !matches!(t, FilterTerm::Level(_)));
+            }
+        } else {
+            // No existing level term — all were enabled. Create one with this level disabled.
+            let mut set = LevelSet::all();
+            set.toggle(level);
+            self.query.filter.terms.insert(0, FilterTerm::Level(set));
+        }
+
         self.filter_dirty = true;
         self.refilter();
     }
 
-    /// Set search text and refilter.
+    /// Set search text in the query and refilter.
     pub fn set_search(&mut self, text: Option<String>) {
-        self.search_text = text;
+        // Remove existing text search terms
+        self.query
+            .filter
+            .terms
+            .retain(|t| !matches!(t, FilterTerm::TextSearch(_)));
+
+        if let Some(text) = text
+            && !text.is_empty()
+        {
+            // Insert after level term (if any), before other terms
+            let insert_pos = self
+                .query
+                .filter
+                .terms
+                .iter()
+                .position(|t| !matches!(t, FilterTerm::Level(_)))
+                .unwrap_or(self.query.filter.terms.len());
+            self.query
+                .filter
+                .terms
+                .insert(insert_pos, FilterTerm::TextSearch(text));
+        }
+
         self.filter_dirty = true;
         self.refilter();
     }
 
-    /// Add a field filter and refilter.
-    pub fn add_field_filter(&mut self, filter: FieldFilter) {
-        self.field_filters.push(filter);
+    /// Add a field filter (as a WhereExpr) to the query and refilter.
+    pub fn add_field_filter_expr(&mut self, expr: WhereExpr) {
+        self.query.filter.terms.push(FilterTerm::Expr(expr));
         self.filter_dirty = true;
         self.refilter();
     }
 
-    /// Clear all filters (search_text, field_filters, where_exprs, level_filter) and refilter.
+    /// Add a where expression to the query and refilter.
+    pub fn add_where_expr(&mut self, expr: WhereExpr) {
+        self.query.filter.terms.push(FilterTerm::Expr(expr));
+        self.filter_dirty = true;
+        self.refilter();
+    }
+
+    /// Add a pipeline stage to the query.
+    pub fn add_stage(&mut self, stage: Stage) {
+        self.query.stages.push(stage);
+    }
+
+    /// Clear all filters and pipeline stages, and refilter.
     pub fn clear_filters(&mut self) {
-        self.search_text = None;
-        self.field_filters.clear();
-        self.where_exprs.clear();
-        self.level_filter = LevelFilter::all();
+        self.query = Query::default();
         self.query_result = None;
         self.filter_dirty = true;
         self.refilter();
     }
 
+    /// Remove a filter term or stage by combined index (0-based).
+    /// Filter terms come first, then pipeline stages.
+    pub fn clear_filter_by_index(&mut self, idx: usize) -> Result<(), String> {
+        let num_terms = self.query.filter.terms.len();
+        if idx < num_terms {
+            self.query.filter.terms.remove(idx);
+            self.filter_dirty = true;
+            self.refilter();
+            Ok(())
+        } else if idx < num_terms + self.query.stages.len() {
+            self.query.stages.remove(idx - num_terms);
+            Ok(())
+        } else {
+            Err(format!(
+                "no filter #{} (have {})",
+                idx + 1,
+                num_terms + self.query.stages.len()
+            ))
+        }
+    }
+
     /// Exit table/aggregate view and return to log-centric mode.
     pub fn clear_query(&mut self) {
+        self.query.stages.clear();
         self.query_result = None;
         self.view.mode = crate::state::view::ViewMode::LogCentric;
         self.view.selected = 0;
@@ -207,18 +269,34 @@ impl TabState {
 
     /// Returns true if any non-default filter is active.
     pub fn has_active_filters(&self) -> bool {
-        !self.level_filter.is_all()
-            || self.search_text.is_some()
-            || !self.field_filters.is_empty()
-            || !self.where_exprs.is_empty()
-            || self.query_result.is_some()
+        self.query != Query::default() || self.query_result.is_some()
     }
 
-    /// Add a where expression and refilter.
-    pub fn add_where_expr(&mut self, expr: WhereExpr) {
-        self.where_exprs.push(expr);
-        self.filter_dirty = true;
-        self.refilter();
+    /// Get the current level set from the query, or all-levels if none specified.
+    pub fn level_set(&self) -> LevelSet {
+        self.query
+            .filter
+            .terms
+            .iter()
+            .find_map(|t| {
+                if let FilterTerm::Level(set) = t {
+                    Some(set.clone())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(LevelSet::all)
+    }
+
+    /// Get the current search text from the query, if any.
+    pub fn search_text(&self) -> Option<&str> {
+        self.query.filter.terms.iter().find_map(|t| {
+            if let FilterTerm::TextSearch(s) = t {
+                Some(s.as_str())
+            } else {
+                None
+            }
+        })
     }
 
     /// Build (or rebuild) the span tree from the current store contents.
@@ -229,7 +307,7 @@ impl TabState {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use super::*;
 
@@ -239,7 +317,7 @@ mod tests {
             level,
             target: "test".to_string(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: message.to_string(),
@@ -328,5 +406,74 @@ mod tests {
     fn visible_entry_out_of_bounds_returns_none() {
         let tab = TabState::new("test");
         assert!(tab.visible_entry(0).is_none());
+    }
+
+    #[test]
+    fn query_string_reflects_level_toggle() {
+        let mut tab = TabState::new("test");
+        tab.toggle_level(Level::Info); // disable INFO
+        let qs = tab.query.to_string();
+        assert!(qs.contains("level IN"), "query string was: {qs}");
+        assert!(
+            !qs.contains("INFO"),
+            "query string should not contain INFO: {qs}"
+        );
+    }
+
+    #[test]
+    fn query_string_reflects_search() {
+        let mut tab = TabState::new("test");
+        tab.set_search(Some("hello".to_string()));
+        assert_eq!(tab.query.to_string(), "\"hello\"");
+
+        tab.set_search(None);
+        assert_eq!(tab.query.to_string(), "");
+    }
+
+    #[test]
+    fn has_active_filters_with_default() {
+        let tab = TabState::new("test");
+        assert!(!tab.has_active_filters());
+    }
+
+    #[test]
+    fn has_active_filters_with_level_toggle() {
+        let mut tab = TabState::new("test");
+        tab.toggle_level(Level::Debug);
+        assert!(tab.has_active_filters());
+    }
+
+    #[test]
+    fn clear_filters_resets_everything() {
+        let mut tab = TabState::new("test");
+        tab.push_entry(make_entry(Level::Info, "hello"));
+        tab.toggle_level(Level::Warn);
+        tab.set_search(Some("hello".to_string()));
+        assert!(tab.has_active_filters());
+
+        tab.clear_filters();
+        assert!(!tab.has_active_filters());
+        assert_eq!(tab.query, Query::default());
+    }
+
+    #[test]
+    fn level_set_accessor() {
+        let mut tab = TabState::new("test");
+        let set = tab.level_set();
+        assert!(set.is_all());
+
+        tab.toggle_level(Level::Debug);
+        let set = tab.level_set();
+        assert!(!set.contains(Level::Debug));
+        assert!(set.contains(Level::Info));
+    }
+
+    #[test]
+    fn search_text_accessor() {
+        let mut tab = TabState::new("test");
+        assert_eq!(tab.search_text(), None);
+
+        tab.set_search(Some("hello".to_string()));
+        assert_eq!(tab.search_text(), Some("hello"));
     }
 }

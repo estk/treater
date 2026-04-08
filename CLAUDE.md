@@ -32,5 +32,14 @@ See [docs/](docs/) for detailed documentation:
 - Async sources via tokio tasks + mpsc channels
 - TEA pattern: `App::handle_event` + `App::view`
 - `LogEntry::resolve_field()` for unified pseudo-field + entry field + span field lookup
+- `Query` AST (`query/ast.rs`) as single source of truth for all filter + pipeline state
+- Splunk-inspired DSL parsed by winnow (`query/dsl.rs`); `:query` command for full DSL input
 - `PipelineStage` trait for composable query transforms (stats, sort, dedup, top, timechart)
 - `QueryResult::Entries` vs `QueryResult::Aggregate` fork for log view vs table view rendering
+
+## AI Todos
+
+- Pipeline commands (`:stats`, `:sort`, etc.) currently execute immediately but don't store in `query.stages` — they should be unified so `:query` can reconstruct the full pipeline
+- `query/parse.rs` (`split_pipeline`) is now redundant with the winnow-based DSL parser in `query/dsl.rs` — consider removing
+- The `filter/field.rs` `FieldFilter` type is no longer used by TabState (replaced by `WhereExpr`) — consider removing or deprecating
+- Rex stage handling in `:query` command needs testing — it mutates the store, so it must be applied separately from the pipeline

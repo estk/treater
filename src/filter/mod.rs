@@ -59,7 +59,7 @@ impl Default for FilterPipeline {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use crate::model::entry::FieldMap;
 
     use crate::model::entry::Level;
     use crate::parse;
@@ -75,7 +75,7 @@ mod tests {
             level,
             target: target.to_string(),
             message: message.to_string(),
-            fields: BTreeMap::new(),
+            fields: FieldMap::new(),
             spans: Vec::new(),
             source_location: None,
             raw: String::new(),

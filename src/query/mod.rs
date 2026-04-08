@@ -1,5 +1,8 @@
 pub mod aggregate;
+pub mod ast;
+pub mod complete;
 pub mod dedup;
+pub mod dsl;
 pub mod parse;
 pub mod rex;
 pub mod sort;
