@@ -1,0 +1,51 @@
+2022-02-15T18:44:24.535324Z  INFO fmt_pretty: preparing to shave yaks, number_of_yaks: 3
+  at examples/examples/fmt-pretty.rs:16 on main
+
+2022-02-15T18:44:24.535398Z  INFO fmt_pretty::yak_shave: shaving yaks
+  at examples/examples/fmt/yak_shave.rs:8 on main
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535442Z TRACE fmt_pretty::yak_shave: hello! I'm gonna shave a yak, excitement: "yay!"
+  at examples/examples/fmt/yak_shave.rs:16 on main
+  in fmt_pretty::yak_shave::shave with yak: 1
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535468Z TRACE fmt_pretty::yak_shave: yak shaved successfully
+  at examples/examples/fmt/yak_shave.rs:22 on main
+  in fmt_pretty::yak_shave::shave with yak: 1
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535490Z DEBUG fmt_pretty::yak_shave: yak=1 shaved=true
+  at examples/examples/fmt/yak_shave.rs:29 on main
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535520Z TRACE fmt_pretty::yak_shave: hello! I'm gonna shave a yak, excitement: "yay!"
+  at examples/examples/fmt/yak_shave.rs:16 on main
+  in fmt_pretty::yak_shave::shave with yak: 2
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535542Z TRACE fmt_pretty::yak_shave: yak shaved successfully
+  at examples/examples/fmt/yak_shave.rs:22 on main
+  in fmt_pretty::yak_shave::shave with yak: 2
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535565Z DEBUG fmt_pretty::yak_shave: yak=2 shaved=true
+  at examples/examples/fmt/yak_shave.rs:29 on main
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535590Z TRACE fmt_pretty::yak_shave: hello! I'm gonna shave a yak, excitement: "yay!"
+  at examples/examples/fmt/yak_shave.rs:16 on main
+  in fmt_pretty::yak_shave::shave with yak: 3
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535610Z  WARN fmt_pretty::yak_shave: could not locate yak
+  at examples/examples/fmt/yak_shave.rs:18 on main
+  in fmt_pretty::yak_shave::shave with yak: 3
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535632Z DEBUG fmt_pretty::yak_shave: yak=3 shaved=false
+  at examples/examples/fmt/yak_shave.rs:29 on main
+  in fmt_pretty::yak_shave::shaving_yaks with yaks: 3
+
+2022-02-15T18:44:24.535660Z ERROR fmt_pretty: failed to shave yaks, error: "too many yaks"
+  at examples/examples/fmt-pretty.rs:24 on main

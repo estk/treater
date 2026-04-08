@@ -1,0 +1,12 @@
+2022-02-15T18:40:14.289898Z  INFO fmt: preparing to shave yaks number_of_yaks=3
+2022-02-15T18:40:14.289974Z  INFO shaving_yaks{yaks=3}: fmt::yak_shave: shaving yaks
+2022-02-15T18:40:14.290011Z TRACE shaving_yaks{yaks=3}:shave{yak=1}: fmt::yak_shave: hello! I'm gonna shave a yak excitement="yay!"
+2022-02-15T18:40:14.290038Z TRACE shaving_yaks{yaks=3}:shave{yak=1}: fmt::yak_shave: yak shaved successfully
+2022-02-15T18:40:14.290054Z DEBUG shaving_yaks{yaks=3}: fmt::yak_shave: yak=1 shaved=true
+2022-02-15T18:40:14.290075Z TRACE shaving_yaks{yaks=3}:shave{yak=2}: fmt::yak_shave: hello! I'm gonna shave a yak excitement="yay!"
+2022-02-15T18:40:14.290089Z TRACE shaving_yaks{yaks=3}:shave{yak=2}: fmt::yak_shave: yak shaved successfully
+2022-02-15T18:40:14.290104Z DEBUG shaving_yaks{yaks=3}: fmt::yak_shave: yak=2 shaved=true
+2022-02-15T18:40:14.290120Z TRACE shaving_yaks{yaks=3}:shave{yak=3}: fmt::yak_shave: hello! I'm gonna shave a yak excitement="yay!"
+2022-02-15T18:40:14.290135Z  WARN shaving_yaks{yaks=3}:shave{yak=3}: fmt::yak_shave: could not locate yak
+2022-02-15T18:40:14.290148Z DEBUG shaving_yaks{yaks=3}: fmt::yak_shave: yak=3 shaved=false
+2022-02-15T18:40:14.290162Z ERROR fmt: failed to shave yaks error="too many yaks"

@@ -1,0 +1,12 @@
+2022-02-17T19:51:05.809287Z  INFO fmt_compact: preparing to shave yaks number_of_yaks=3
+2022-02-17T19:51:05.809350Z  INFO fmt_compact::yak_shave: shaving yaks yaks=3
+2022-02-17T19:51:05.809416Z TRACE fmt_compact::yak_shave: hello! I'm gonna shave a yak excitement="yay!" yak=1 yaks=3
+2022-02-17T19:51:05.809450Z TRACE fmt_compact::yak_shave: yak shaved successfully yak=1 yaks=3
+2022-02-17T19:51:05.809480Z DEBUG fmt_compact::yak_shave: yak=1 shaved=true yaks=3
+2022-02-17T19:51:05.809510Z TRACE fmt_compact::yak_shave: hello! I'm gonna shave a yak excitement="yay!" yak=2 yaks=3
+2022-02-17T19:51:05.809540Z TRACE fmt_compact::yak_shave: yak shaved successfully yak=2 yaks=3
+2022-02-17T19:51:05.809570Z DEBUG fmt_compact::yak_shave: yak=2 shaved=true yaks=3
+2022-02-17T19:51:05.809600Z TRACE fmt_compact::yak_shave: hello! I'm gonna shave a yak excitement="yay!" yak=3 yaks=3
+2022-02-17T19:51:05.809630Z  WARN fmt_compact::yak_shave: could not locate yak yak=3 yaks=3
+2022-02-17T19:51:05.809660Z DEBUG fmt_compact::yak_shave: yak=3 shaved=false yaks=3
+2022-02-17T19:51:05.809690Z ERROR fmt_compact: failed to shave yaks error="too many yaks"
